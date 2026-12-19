@@ -9,8 +9,11 @@ async function destination(doc, { url, dest }) {
 
 async function addLinks(doc, page, container) {
   const view = page.getViewport({ scale: 1 });
-  for (const item of await page.getAnnotations()) {
-    if (item.subtype !== 'Link') continue;
+  const visibility = await doc.getOptionalContentConfig({ intent: 'display' });
+  for (const item of await page.getAnnotations({ intent: 'display' })) {
+    // PDF annotation flags: Invisible, Hidden and NoView.
+    if (item.subtype !== 'Link' || (item.annotationFlags & (1 | 2 | 32))) continue;
+    if (item.oc && !visibility.isVisible(item.oc)) continue;
     const href = await destination(doc, item).catch(() => null);
     if (!href) continue;
     const link = document.createElement('a');
@@ -75,9 +78,6 @@ export function createLayers(pdfjs, doc, sections) {
     },
     resize() {
       for (const ready of text.values()) ready.then(update => update?.());
-    },
-    leave(n) {
-      sections[n - 1].querySelector('.links')?.remove();
     }
   };
 }

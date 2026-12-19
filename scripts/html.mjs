@@ -4,27 +4,32 @@ const head = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">`;
 
-export function menuHtml({ slug, mode, pages, pdfUrl }, runtimeUrl) {
+export function menuHtml({ slug, mode, pages, pdfUrl, pdfSize, chunkSize }, runtimeUrl) {
   const interactive = mode === 'interactive';
+  const chunks = chunkSize ? ` data-size="${pdfSize}" data-chunk-size="${chunkSize}"` : '';
   const eagerCount = pages[0].width > pages[0].height ? 2 : 1;
-  const images = pages.map(({ src, width, height }, i) => {
-    const loading = i < eagerCount ? 'eager' : 'lazy';
-    const priority = i === 0 ? ' fetchpriority="high"' : ' decoding="async"';
-    return `<section id="page-${i + 1}" style="aspect-ratio:${width}/${height}">
-<img src="${src}" width="${width}" height="${height}" loading="${loading}"${priority} alt="Página ${i + 1} de la carta. Si no se carga, recarga la página.">
-</section>`;
+  const images = pages.map(({ strips, width, height, previewOnly }, i) => {
+    const tiles = strips.map(({ src, offsetY, height: h }, j) => {
+      const loading = i < eagerCount && !j ? 'eager' : 'lazy';
+      const priority = !i && !j ? ' fetchpriority="high"' : ' decoding="async"';
+      return `<div class="strip" data-y="${offsetY}" style="aspect-ratio:${width}/${h}">
+<img src="${src}" width="${width}" height="${h}" loading="${loading}"${priority} alt="Página ${i + 1} de la carta. Si no se carga, recarga la página.">
+</div>`;
+    });
+    const flag = interactive && previewOnly ? ' data-preview-only' : '';
+    return `<section id="page-${i + 1}" data-height="${height}"${flag}>${tiles.join('\n')}</section>`;
   });
   return `${head}
 <title>Carta · ${slug}</title>
 <style>
 body{margin:0;background:#fff;color:#242424;font:1rem/1.5 system-ui,sans-serif}
-section{position:relative}
+section,.strip{position:relative}
 img{display:block;width:100%;height:auto}
 </style>
 ${interactive && runtimeUrl ? `<link rel="stylesheet" href="${runtimeUrl}viewer.css">` : ''}
 </head>
 <body>
-<main${interactive ? ` data-pdf="${pdfUrl}"` : ''}>
+<main${interactive ? ` data-pdf="${pdfUrl}"${chunks}` : ''}>
 ${images.join('\n')}
 </main>
 ${interactive && runtimeUrl ? `<script type="module" src="${runtimeUrl}viewer.mjs"></script>` : ''}

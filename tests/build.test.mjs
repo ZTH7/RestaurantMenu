@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile, mkdir, writeFile, symlink, rename, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve, dirname } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { sandbox, put, sample } from './fixtures.mjs';
 
 test('updating prices, changing modes and deleting a menu never needs a new slug', async t => {
@@ -27,7 +28,7 @@ import { menuHtml } from '../scripts/html.mjs';
 import { build, checkOutput } from '../scripts/build.mjs';
 
 const pages = Array.from({ length: 12 }, (_, i) => ({
-  src: `/assets/casa-${i + 1}.webp`, width: 1440, height: 2160
+  strips: [{ src: `/assets/casa-${i + 1}.webp`, offsetY: 0, height: 2160 }], width: 1440, height: 2160
 }));
 
 test('fast HTML is readable without a PDF engine and defers distant pages', () => {
@@ -60,6 +61,14 @@ test('empty rebuild removes old pages, keeps 404 and only caches hashed assets',
   assert.match(await readFile(join(out, '404.html'), 'utf8'), /Carta no disponible\./);
   const headers = await readFile(join(out, '_headers'), 'utf8');
   assert.equal(headers.trim(), '/assets/*\n  Cache-Control: public, max-age=31536000, immutable');
+});
+
+test('build CLI reports a single diagnostic without nested parser stacks', async t => {
+  const { root } = await sandbox(t);
+  await put(root, 'fast', 'casa', Buffer.from('invalid'));
+  const run = spawnSync(process.execPath, [resolve('scripts/build.mjs')], { cwd: dirname(root), encoding: 'utf8' });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr.trim(), /^Build failed: casa\/menu\.pdf: [^\r\n]+$/);
 });
 
 test('failed rebuild keeps the last successful output intact', async t => {

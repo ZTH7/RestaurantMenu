@@ -1,12 +1,20 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { PDFDocument, PDFString, degrees } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFString, degrees } from 'pdf-lib';
+
+// Keep real page resources and xref entries but separate them by unused bytes.
+export async function largeSample(paddingBytes, options = {}) {
+  const pdf = await PDFDocument.load(await sample(options));
+  const padding = pdf.context.register(pdf.context.stream(new Uint8Array(paddingBytes)));
+  pdf.catalog.set(PDFName.of('TestData'), padding);
+  return Buffer.from(await pdf.save());
+}
 
 export async function sample({ count = 2, price = '8,50 €', rotated = false, links = false,
-  pageWidth = 400, pageHeight = 600 } = {}) {
+  pageWidth = 400, pageHeight = 600, firstHeight = pageHeight } = {}) {
   const pdf = await PDFDocument.create();
   for (let i = 1; i <= count; i++) {
-    const page = pdf.addPage([pageWidth, pageHeight]);
+    const page = pdf.addPage([pageWidth, i === 1 ? firstHeight : pageHeight]);
     if (rotated && i === 1) page.setRotation(degrees(90));
     page.drawRectangle({ x: 380, y: 0, width: 20, height: 20 });
     if (rotated && links && i === 2) continue; // Graphics-only page.
@@ -14,9 +22,9 @@ export async function sample({ count = 2, price = '8,50 €', rotated = false, l
     page.drawText(i === count ? 'Postres' : `Carta ${i}`, { x: 24, y: 500 });
   }
   if (links) {
-    const urls = [null, 'https://example.org/', 'mailto:x@example.org', 'tel:+34000000000', 'javascript:void(0)'];
+    const urls = [null, 'https://example.org/', 'mailto:x@example.org', 'tel:+34000000000', 'javascript:void(0)', 'https://hidden.example/'];
     const annotations = urls.map((uri, i) => pdf.context.register(pdf.context.obj({
-      Type: 'Annot', Subtype: 'Link', Rect: [20, 100 + i * 50, 120, 130 + i * 50], Border: [0, 0, 0],
+      Type: 'Annot', Subtype: 'Link', F: i === 5 ? 2 : 0, Rect: [20, 100 + i * 50, 120, 130 + i * 50], Border: [0, 0, 0],
       ...(uri ? { A: { Type: 'Action', S: 'URI', URI: PDFString.of(uri) } }
         : { Dest: [pdf.getPage(count - 1).ref, 'Fit'] })
     })));

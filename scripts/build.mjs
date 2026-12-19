@@ -37,13 +37,23 @@ export async function build(root, out) {
     await writeFile(join(temp, '404.html'), notFoundHtml());
     await writeFile(join(temp, '_headers'), headers);
 
-    const runtime = menus.some(m => m.mode === 'interactive') ? await copyRuntime(assets) : null;
+    let runtime = null;
+    let remaining = 20_000 - 2 - menus.length; // 404, headers and one HTML file per menu
     let pages = 0;
     for (const menu of menus) {
-      const result = await compileMenu(menu, assets);
+      const result = await compileMenu(menu, assets, remaining);
+      for (const page of result.pages) remaining -= page.strips.length;
+      if (result.pdfUrl) {
+        remaining -= result.pdfFiles;
+        if (!runtime) {
+          runtime = await copyRuntime(assets);
+          const entries = await readdir(join(temp, runtime), { recursive: true, withFileTypes: true });
+          remaining -= entries.filter(entry => entry.isFile()).length;
+        }
+      }
       await writeFile(join(temp, `${menu.slug}.html`), menuHtml(result, runtime));
       pages += result.pages.length;
-      const first = await stat(join(temp, result.pages[0].src));
+      const first = await stat(join(temp, result.pages[0].strips[0].src));
       console.log(`/${menu.slug}: ${result.pages.length} pages, first image ${Math.ceil(first.size / 1024)} KiB`);
     }
 
@@ -73,4 +83,12 @@ export async function build(root, out) {
   }
 }
 
-if (import.meta.main) await build(resolve('menus'), resolve('dist'));
+if (import.meta.main) {
+  try {
+    await build(resolve('menus'), resolve('dist'));
+  } catch (error) {
+    const message = String(error.message).replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ');
+    console.error(`Build failed: ${message}`);
+    process.exitCode = 1;
+  }
+}
