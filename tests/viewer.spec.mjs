@@ -7,6 +7,7 @@ let tmp, server, url;
 test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3,
   channel: process.env.PLAYWRIGHT_CHANNEL });
 test.beforeAll(async () => {
+  test.setTimeout(120_000); // Build all high-resolution fixtures once, before the browser tests.
   tmp = await sandbox();
   const pdf = await sample({ count: 12, links: true });
   await put(tmp.root, 'fast', 'casa', pdf);
@@ -26,7 +27,7 @@ test.afterAll(async () => {
 async function readPage(page, number) {
   const img = page.locator(`#page-${number} img`);
   await img.scrollIntoViewIfNeeded();
-  await expect.poll(() => img.evaluate(i => i.naturalWidth)).toBe(1440);
+  await expect.poll(() => img.evaluate(i => i.naturalWidth)).toBe(2160);
 }
 
 test('fast is full width, lazy loads and never requests PDF or scripts', async ({ page }) => {
@@ -193,6 +194,7 @@ test('fast scrolling preserves painted pages and rotation redraws only when need
   await page.goto(url);
   const first = page.locator('#page-1 canvas');
   await expect(first).toBeVisible();
+  expect(await first.evaluate(c => c.width)).toBeGreaterThanOrEqual(2160);
   const end = page.locator('#page-12 canvas');
   await expect(end).toHaveCount(0);
   await readPage(page, 12);
@@ -200,8 +202,8 @@ test('fast scrolling preserves painted pages and rotation redraws only when need
   await readPage(page, 12);
   await expect(end).toBeVisible();
   await expect(first).toHaveCount(1);
-  await expect.poll(() => end.evaluate(c => c.width)).toBeGreaterThan(1170);
-  expect(await end.evaluate(c => c.width * c.height)).toBeLessThanOrEqual(4_000_000);
+  await expect.poll(() => end.evaluate(c => c.width)).toBeGreaterThanOrEqual(2532);
+  expect(await end.evaluate(c => c.width * c.height)).toBeLessThanOrEqual(16_000_000);
   await readPage(page, 1);
   await expect(first).toHaveCount(1);
 });

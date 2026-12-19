@@ -1,13 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readdir, readFile, truncate } from 'node:fs/promises';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import sharp from 'sharp';
+import { PDFDocument, degrees, rgb } from 'pdf-lib';
 import { sandbox, sample, put } from './fixtures.mjs';
 import { discover } from '../scripts/menus.mjs';
 import { compileMenu } from '../scripts/render.mjs';
-import { PDFDocument } from 'pdf-lib';
-import { menuHtml } from '../scripts/html.mjs';
 
 test('rejects pages exceeding the remaining file budget before producing any strips', async t => {
   const { root, out } = await sandbox(t);
@@ -18,50 +17,50 @@ test('rejects pages exceeding the remaining file budget before producing any str
   assert.deepEqual(await readdir(out), []);
 });
 
-test('oversized source raster stays readable without loading the PDF on mobile', async t => {
+test('interactive scans keep native pixels, original PDF and ordered strips', async t => {
   const { root, out } = await sandbox(t);
-  await mkdir(out);
+  const assets = join(out, 'assets');
+  await mkdir(assets, { recursive: true });
   const pdf = await PDFDocument.create();
-  const pixels = await sharp({ create: { width: 4001, height: 4000, channels: 3, background: '#772211' } }).jpeg().toBuffer();
+  const pixels = await sharp({ create: { width: 1743, height: 10000, channels: 3, background: '#772211' } })
+    .composite([{ input: { create: { width: 1743, height: 200, channels: 3, background: '#11aa22' } }, gravity: 'south' }])
+    .jpeg().toBuffer();
   const image = await pdf.embedJpg(pixels);
-  pdf.addPage([400, 400]).drawImage(image, { width: 400, height: 400 });
+  pdf.addPage([871.5, 5000]).drawImage(image, { width: 871.5, height: 5000 });
   const file = await put(root, 'interactive', 'scan', await pdf.save());
-  await truncate(file, 25 * 1024 ** 2 + 1);
   const [menu] = await discover(root);
-  const result = await compileMenu(menu, out);
-  assert.equal(result.pdfUrl, null);
-  assert.doesNotMatch(menuHtml(result, '/assets/reader/'), /<script|data-pdf/);
-  assert.equal((await readdir(out)).length, 1);
-  const img = sharp(await readFile(join(out, result.pages[0].strips[0].src.split('/').pop())));
-  assert.ok((await img.stats()).channels[0].mean < 150);
-
-  // A scan with an OCR text layer is not a plain image. Preserve its interaction.
-  const annotated = await PDFDocument.load(await pdf.save());
-  annotated.getPage(0).drawText('Gazpacho', { x: 20, y: 100 });
-  await put(root, 'interactive', 'scan', await annotated.save());
-  const withText = await compileMenu(menu, out);
-  assert.ok(withText.pdfUrl);
-  assert.match(menuHtml(withText, '/assets/reader/'), /data-preview-only/);
+  const result = await compileMenu(menu, assets);
+  assert.equal(result.mode, 'interactive');
+  assert.deepEqual(await readFile(join(out, result.pdfUrl)), await readFile(file));
+  const [page] = result.pages;
+  assert.deepEqual([page.width, page.height], [1743, 10000]);
+  const bottom = sharp(await readFile(join(out, page.strips.at(-1).src)));
+  assert.equal((await bottom.metadata()).width, 1743);
+  const color = await bottom.extract({ left: 10, top: page.strips.at(-1).height - 10, width: 1, height: 1 }).raw().toBuffer();
+  assert.ok(color[1] > 140 && color[0] < 50, 'last source rows are preserved');
 });
 
-test('a multi-page scan skips the reader, but a later text page keeps the document interactive', async t => {
+test('only exact full-page images are extracted; overlays, rotation and margins use the page renderer', async t => {
   const { root, out } = await sandbox(t);
   await mkdir(out);
   const pdf = await PDFDocument.create();
-  const pixels = await sharp({ create: { width: 80, height: 120, channels: 3, background: '#772211' } }).jpeg().toBuffer();
+  const pixels = await sharp({ create: { width: 800, height: 1200, channels: 3, background: '#772211' } }).jpeg().toBuffer();
   const image = await pdf.embedJpg(pixels);
-  for (const h of [500, 600]) pdf.addPage([400, h]).drawImage(image, { width: 400, height: h });
-  await put(root, 'interactive', 'multi', await pdf.save());
+  for (const type of ['scan', 'scan', 'overlay', 'rotation', 'margin']) {
+    const page = pdf.addPage([400, 600]);
+    page.drawImage(image, { width: 400, height: 600, x: type === 'margin' ? 30 : 0 });
+    if (type === 'overlay') page.drawRectangle({ x: 0, y: 550, width: 50, height: 50, color: rgb(0, 0, 1) });
+    if (type === 'rotation') page.setRotation(degrees(90));
+  }
+  await put(root, 'fast', 'mixed', await pdf.save());
   const [menu] = await discover(root);
-  const scan = await compileMenu(menu, out);
-  assert.equal(scan.pdfUrl, null);
-  assert.equal(scan.pages.length, 2);
-
-  pdf.addPage([400, 600]).drawText('Postres', { x: 50, y: 300 });
-  await put(root, 'interactive', 'multi', await pdf.save());
-  const mixed = await compileMenu(menu, out);
-  assert.ok(mixed.pdfUrl);
-  assert.deepEqual(mixed.pages.map(p => p.staticOnly), [true, true, false]);
+  const { pages, pdfUrl } = await compileMenu(menu, out);
+  assert.equal(pdfUrl, null);
+  assert.deepEqual(pages.map(p => [p.width, p.height]), [[800,1200], [800,1200], [2160,3240], [2160,1440], [2160,3240]]);
+  const corner = async i => sharp(await readFile(join(out, pages[i].strips[0].src.split('/').pop())))
+    .extract({ left: 10, top: 10, width: 1, height: 1 }).raw().toBuffer();
+  assert.ok((await corner(2))[2] > 240, 'blue overlay remains visible');
+  assert.ok((await corner(4))[0] > 240, 'left margin remains white');
 });
 
 test('splits an over-height PDF page into ordered WebP segments', async t => {
@@ -73,14 +72,14 @@ test('splits an over-height PDF page into ordered WebP segments', async t => {
   const { pages } = await compileMenu(menu, assets);
   assert.equal(pages.length, 1);
   const [{ strips, width, height }] = pages;
-  assert.deepEqual([width, height], [1440, 14400]);
+  assert.deepEqual([width, height], [2160, 21600]);
   assert.ok(strips.length > 1);
   assert.ok(strips[0].height <= 1536, 'the first slice stays small on very long covers');
   assert.deepEqual((await readdir(assets)).sort(), strips.map(s => s.src.split('/').pop()).sort());
   let nextY = 0;
   for (const strip of strips) {
     assert.equal(strip.offsetY, nextY);
-    assert.ok(strip.height > 0 && strip.height <= 2560);
+    assert.ok(strip.height > 0 && strip.height <= 3840);
     const metadata = await sharp(await readFile(join(out, strip.src))).metadata();
     assert.deepEqual([metadata.format, metadata.width, metadata.height], ['webp', width, strip.height]);
     nextY += strip.height;

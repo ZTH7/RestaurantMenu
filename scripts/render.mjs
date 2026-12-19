@@ -3,62 +3,70 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCanvas } from '@napi-rs/canvas';
-import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { getDocument, ImageKind, OPS, Util } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import sharp from 'sharp';
 
 export const pdfDir = dirname(fileURLToPath(import.meta.resolve('pdfjs-dist/package.json')));
-const width = 1440;
-const maxHeight = 2560;
+const maxHeight = 3840;
 const MiB = 1024 ** 2;
 const fingerprint = data => createHash('sha256').update(data).digest('hex').slice(0, 16);
 
-const imageOps = new Set([OPS.paintImageXObject, OPS.paintInlineImageXObject]);
-const scanOps = new Set([...imageOps, OPS.save, OPS.restore, OPS.transform, OPS.dependency]);
-
-async function pageDisplay(page) {
+// Only extract pixels if one upright RGB image covers the entire visible page.
+async function fullPageImage(page) {
+  if (page.rotate) return;
   const { fnArray, argsArray } = await page.getOperatorList();
-  // Be conservative: text or vector drawing must not silently lose the PDF reader.
-  const staticOnly = fnArray.some(op => imageOps.has(op)) && fnArray.every(op => scanOps.has(op))
-    && !(await page.getAnnotations({ intent: 'display' })).some(item => item.subtype === 'Link');
-  // Cropping a canvas doesn't prevent decoding the entire embedded bitmap.
-  const largeImage = fnArray.some((op, i) => {
-    const args = argsArray[i];
-    if (op === OPS.paintImageXObject) return args[1] * args[2] > 16_000_000;
-    if (op === OPS.paintImageMaskXObject || op === OPS.paintInlineImageXObject) {
-      return args[0].width * args[0].height > 16_000_000;
-    }
-    return false;
-  });
-  return { staticOnly, previewOnly: staticOnly || largeImage };
+  let matrix = [1, 0, 0, 1, 0, 0];
+  let ref;
+  for (const [i, op] of fnArray.entries()) {
+    if (op === OPS.dependency || (i === 0 && op === OPS.save) || (i === fnArray.length - 1 && op === OPS.restore)) continue;
+    if (ref) return;
+    if (op === OPS.transform) matrix = Util.transform(matrix, argsArray[i]);
+    else if (op === OPS.paintImageXObject) [ref] = argsArray[i];
+    else return;
+  }
+  const [x, y, right, top] = page.view;
+  const box = [right - x, 0, 0, top - y, x, y];
+  if (!ref || !box.every((v, i) => Math.abs(v - matrix[i]) < 0.01)) return;
+  const objects = ref.startsWith('g_') ? page.commonObjs : page.objs;
+  const image = await new Promise(resolve => objects.get(ref, resolve));
+  if (image?.kind !== ImageKind.RGB_24BPP || image.width > 16383) return;
+  if (Math.abs(image.width * box[3] / box[0] - image.height) > 0.5) return;
+  return image;
 }
 
-async function previewPage(page, name, publish, remaining, interactive) {
-  const scale = width / page.getViewport({ scale: 1 }).width;
-  const viewport = page.getViewport({ scale });
-  const fullHeight = Math.round(viewport.height);
-  if (!Number.isSafeInteger(fullHeight) || fullHeight < 1) throw new Error('Invalid WebP dimensions');
-  const firstHeight = fullHeight <= maxHeight ? fullHeight : (page.pageNumber === 1 ? 1536 : maxHeight);
-  const count = 1 + Math.ceil((fullHeight - firstHeight) / maxHeight);
-  if (count > remaining) throw new Error('Pages file budget exceeded');
-  const strips = [];
+async function renderStrip(page, viewport, width, height, offsetY) {
+  const canvas = createCanvas(width, height);
   try {
-    const display = interactive ? await pageDisplay(page) : {};
+    await page.render({ canvas, viewport, transform: [1, 0, 0, 1, 0, -offsetY], background: '#fff' }).promise;
+    return canvas.getContext('2d').getImageData(0, 0, width, height).data;
+  } finally {
+    canvas.width = canvas.height = 1;
+  }
+}
+
+async function previewPage(page, name, publish, remaining) {
+  try {
+    const image = await fullPageImage(page);
+    const width = image?.width ?? 2160;
+    const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
+    const fullHeight = image?.height ?? Math.round(viewport.height);
+    if (!Number.isSafeInteger(fullHeight) || fullHeight < 1) throw new Error('Invalid WebP dimensions');
+    const firstHeight = fullHeight <= maxHeight ? fullHeight : (page.pageNumber === 1 ? 1536 : maxHeight);
+    const count = 1 + Math.ceil((fullHeight - firstHeight) / maxHeight);
+    if (count > remaining) throw new Error('Pages file budget exceeded');
+    const strips = [];
     for (let i = 0; i < count; i++) {
       const offsetY = i === 0 ? 0 : firstHeight + (i - 1) * maxHeight;
       const height = i === 0 ? firstHeight : Math.min(maxHeight, fullHeight - offsetY);
-      const canvas = createCanvas(width, height);
-      try {
-        await page.render({ canvas, viewport, transform: [1, 0, 0, 1, 0, -offsetY], background: '#fff' }).promise;
-        const { data } = canvas.getContext('2d').getImageData(0, 0, width, height);
-        const bytes = await sharp(data, { raw: { width, height, channels: 4 } })
-          .webp({ quality: 90, smartSubsample: true }).toBuffer();
-        const key = fullHeight > maxHeight ? `${name}-${strips.length + 1}` : name;
-        strips.push({ src: await publish(key, 'webp', bytes), offsetY, height });
-      } finally {
-        canvas.width = canvas.height = 1;
-      }
+      const data = image
+        ? image.data.subarray(offsetY * width * 3, (offsetY + height) * width * 3)
+        : await renderStrip(page, viewport, width, height, offsetY);
+      const bytes = await sharp(data, { raw: { width, height, channels: image ? 3 : 4 } })
+        .webp({ quality: 96, smartSubsample: true }).toBuffer();
+      const key = count > 1 ? `${name}-${i + 1}` : name;
+      strips.push({ src: await publish(key, 'webp', bytes), offsetY, height });
     }
-    return { width, height: fullHeight, strips, ...display };
+    return { width, height: fullHeight, strips };
   } finally {
     page.cleanup();
   }
@@ -86,15 +94,11 @@ export async function compileMenu({ slug, mode, file }, assetsDir, remaining = 2
     const pages = [];
     for (number = 1; number <= doc.numPages; number++) {
       const page = await doc.getPage(number);
-      const preview = await previewPage(page, `${slug}-${number}`, publish, remaining, mode === 'interactive');
+      const preview = await previewPage(page, `${slug}-${number}`, publish, remaining);
       remaining -= preview.strips.length;
       pages.push(preview);
     }
     number = null;
-    if (mode === 'interactive' && pages.every(page => page.staticOnly)) {
-      console.log(`/${slug}: image-only PDF, serving WebP without the reader`);
-      mode = 'fast';
-    }
     if (mode === 'fast') return { slug, mode, pages, pdfUrl: null };
 
     const pdfSize = source.length;

@@ -8,7 +8,7 @@ export function menuHtml({ slug, mode, pages, pdfUrl, pdfSize, chunkSize }, runt
   const interactive = mode === 'interactive';
   const chunks = chunkSize ? ` data-size="${pdfSize}" data-chunk-size="${chunkSize}"` : '';
   const eagerCount = pages[0].width > pages[0].height ? 2 : 1;
-  const images = pages.map(({ strips, width, height, previewOnly }, i) => {
+  const images = pages.map(({ strips, width, height }, i) => {
     const tiles = strips.map(({ src, offsetY, height: h }, j) => {
       const loading = i < eagerCount && !j ? 'eager' : 'lazy';
       const priority = !i && !j ? ' fetchpriority="high"' : ' decoding="async"';
@@ -16,8 +16,7 @@ export function menuHtml({ slug, mode, pages, pdfUrl, pdfSize, chunkSize }, runt
 <img src="${src}" width="${width}" height="${h}" loading="${loading}"${priority} alt="Página ${i + 1} de la carta. Si no se carga, recarga la página.">
 </div>`;
     });
-    const flag = interactive && previewOnly ? ' data-preview-only' : '';
-    return `<section id="page-${i + 1}" data-height="${height}"${flag}>${tiles.join('\n')}</section>`;
+    return `<section id="page-${i + 1}" data-height="${height}">${tiles.join('\n')}</section>`;
   });
   return `${head}
 <title>Carta · ${slug}</title>

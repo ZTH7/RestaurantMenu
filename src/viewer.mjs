@@ -100,12 +100,18 @@ async function start(main) {
     const base = page.getViewport({ scale: 1 });
     const fullHeight = Number(strip.parentElement.dataset.height);
     const top = Number(strip.dataset.y) / fullHeight;
-    const fraction = Number(strip.querySelector('img').getAttribute('height')) / fullHeight;
+    const img = strip.querySelector('img');
+    const fraction = Number(img.getAttribute('height')) / fullHeight;
     const ratio = base.height * fraction / base.width;
+    const previewWidth = Number(img.getAttribute('width'));
     const target = strip.clientWidth * devicePixelRatio * (window.visualViewport?.scale || 1);
+    const limit = Math.min(16383, 16383 / ratio, Math.sqrt(16_000_000 / ratio));
+    const width = Math.min(Math.ceil(target), Math.floor(limit));
+    // Never replace a sharp preview with a lower-resolution canvas.
+    if (limit < previewWidth) return;
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.floor(Math.min(target, Math.sqrt(4_000_000 / ratio))));
-    canvas.height = Math.max(1, Math.floor(canvas.width * ratio));
+    canvas.width = Math.max(previewWidth, width);
+    canvas.height = Math.max(1, Math.round(canvas.width * ratio));
     // Map the strip's exact PDF interval onto integer pixel boundaries, even on zoom.
     const viewport = page.getViewport({ scale: canvas.width / base.width });
     const sy = canvas.height / (viewport.height * fraction);
@@ -126,7 +132,7 @@ async function start(main) {
     const section = strip.parentElement;
     const number = pageNumbers.get(section);
     try {
-      if (!section.hasAttribute('data-preview-only')) await drawStrip(job, number);
+      await drawStrip(job, number);
       if (job.cancelled) return;
       layers.show(number).catch(error => console.warn('Enlaces', error));
       if (!fillingText) {

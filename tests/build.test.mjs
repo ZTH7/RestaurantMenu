@@ -28,7 +28,7 @@ import { menuHtml } from '../scripts/html.mjs';
 import { build, checkOutput } from '../scripts/build.mjs';
 
 const pages = Array.from({ length: 12 }, (_, i) => ({
-  strips: [{ src: `/assets/casa-${i + 1}.webp`, offsetY: 0, height: 2160 }], width: 1440, height: 2160
+  strips: [{ src: `/assets/casa-${i + 1}.webp`, offsetY: 0, height: 3240 }], width: 2160, height: 3240
 }));
 
 test('fast HTML is readable without a PDF engine and defers distant pages', () => {
@@ -37,7 +37,7 @@ test('fast HTML is readable without a PDF engine and defers distant pages', () =
   assert.equal((html.match(/fetchpriority="high"/g) ?? []).length, 1);
   assert.equal((html.match(/loading="lazy"/g) ?? []).length, 11);
   assert.match(html, /<img [^>]*casa-1\.webp[^>]*loading="eager"[^>]*fetchpriority="high"/);
-  assert.match(html, /width="1440" height="2160"/);
+  assert.match(html, /width="2160" height="3240"/);
   assert.doesNotMatch(html, /<script|<iframe|<embed|srcset=|\.pdf\b|pdfjs|user-scalable/i);
 });
 

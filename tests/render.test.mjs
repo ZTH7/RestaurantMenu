@@ -15,7 +15,7 @@ for (const mode of ['fast', 'interactive']) {
     const file = await put(root, mode, 'casa', await sample({ rotated: true }));
     const [menu] = await discover(root);
     const { pages, pdfUrl } = await compileMenu(menu, assets);
-    assert.deepEqual(pages.map(p => [p.width, p.height]), [[1440, 960], [1440, 2160]]);
+    assert.deepEqual(pages.map(p => [p.width, p.height]), [[2160, 1440], [2160, 3240]]);
     assert.equal((await readdir(assets)).length, mode === 'fast' ? 2 : 3);
     for (const page of pages) {
       assert.equal(page.strips.length, 1);
