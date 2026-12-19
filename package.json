@@ -1,0 +1,18 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "playwright test tests/viewer.spec.mjs --workers=1"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
+    "pdfjs-dist": "6.5.438",
+    "sharp": "0.35.6"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "pdf-lib": "1.17.1"
+  }
+}

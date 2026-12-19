@@ -1,1 +1,48 @@
 # RestaurantMenu
+
+把一份 PDF 放入对应目录，构建后即可通过固定链接阅读。网页按原稿顺序铺满宽度，保留双指缩放，不显示阅读器工具栏。不需要服务器或管理后台。
+
+## 上传和更新菜单
+
+| 选择 | GitHub 仓库里的路径 | 顾客打开的地址 |
+| --- | --- | --- |
+| A 极速：日常菜单首选，网页不加载 JS 或原 PDF | `menus/fast/madrid/menu.pdf` | `/madrid` |
+| B 交互：需文字选择、查找或可点击链接 | `menus/interactive/hotel-sol/menu.pdf` | `/hotel-sol` |
+
+1. 本地建一个短名称文件夹，例如 `madrid`，放入唯一的文件 `menu.pdf`。在 GitHub 对应的 `menus/fast/` 或 `menus/interactive/` 里，用 **Add file → Upload files** 拖入文件夹，检查路径后提交。网页上传单文件上限为 25 MiB。
+2. 名称只能用小写英文字母、数字和单个连字符，不能以连字符开头或结尾。全站不能重名，也不能叫 `index`、`404`、`assets`、`fast` 或 `interactive`。
+3. 替换同路径 PDF 即可改价。切换模式时，在同一次提交中移动文件夹，保持名称不变。删除目录后，该链接在下次成功部署后返回 404。
+4. 使用正式域名加名称制作二维码，如 `https://menu.example.com/madrid`，不带 `.pdf`、`.html` 或模式名。根路径不是餐厅列表；空站和未知地址显示西语 404。
+
+**仅上传可公开的菜单。** 建议使用私有仓库。A 的发布目录没有该菜单原件；B 会公开完整 PDF，包括元数据。页面不做访问控制、OCR 或自动排版。扫描件不能凭空变成可搜索文字，图片替代说明也不能代替屏幕阅读器所需的完整文字菜单。
+
+## 构建和测试
+
+使用 `.node-version` 指定的 Node.js 24.24.0（Windows 使用 nvm 时可执行 `nvm use 24.24.0`）。在项目根目录运行：
+
+```sh
+npm ci
+npm test
+npm run build
+```
+
+`dist/` 仅用于构建产物，每次重新生成，不要手动往里面存文件。构建输出包括每份菜单的页数和首图大小。A、B 都生成 1440 px 宽、质量 90 的 WebP；普通页一张，过长页会自动按纵向切成多张连续图片，避免 WebP 高度限制。首图优先、后续页懒加载。B 额外使用同源 PDF.js，可能下载整份原件；画布按需绘制。脚本或 PDF 加载失败时，仍可看完整静态预览。
+
+浏览器测试用临时生成的菜单和本地服务器，不改动 `menus/`。可用 `npx playwright install chromium` 后运行 `npm run test:browser`，也可指定已安装的 Chrome：
+
+```powershell
+$env:PLAYWRIGHT_CHANNEL = 'chrome'
+npm run test:browser
+```
+
+## GitHub Actions 与 Cloudflare Pages
+
+`.github/workflows/ci.yml` 在推送 `main` 或 `feat/static-menu`、向 `main` 提交 Pull Request 及手动触发时执行 `npm ci`、Node 测试、Chromium 浏览器测试和完整 `npm run build`。它只进行检查，不直接发布，也不需要 Cloudflare Token。任何菜单文件无效、重名或超出发布限制都会令 CI 失败。
+
+本地构建不会上传文件。确认可发布后，在 Cloudflare Pages 连接 GitHub 仓库，选择无框架、生产分支 `main`、仓库根目录、构建命令 `npm run build`、输出目录 `dist`，使用支持 `.node-version` 的构建环境。部署成功后用 Pages 分配的域名或独立子域名访问。建议先预览，再印刷二维码。
+
+GitHub Actions 和 Pages 独立构建，Pages 不会自动等待 Actions 的测试结果。若要测试通过后才能发布，请为 `main` 设置分支规则，要求通过 Pull Request 合并且 `build` 检查成功。只想发布正式站时，在 Pages 关闭其他分支的预览部署。
+
+- 不要给 HTML 设置长期强缓存；`_headers` 仅长期缓存带指纹的 `/assets/*`。修改后重新打开原链接即可获取新版本。
+- 免费计划按单文件 25 MiB、整站 20,000 个文件、单次构建 20 分钟、每月 500 次构建规划，以上线时的 [Pages 限制](https://developers.cloudflare.com/pages/platform/limits/) 为准。大 PDF 可先压缩；A 原件不计入发布文件大小，但仍受 GitHub 上传限制。
+- 上线前在手机检查价格、重音字符、翻页、放大及弱网情况。构建失败时先查看日志中的菜单和页码；已发布的错误版本可在 Pages 的 **Deployments** 选上一次成功的生产部署回滚，再修复源文件。
